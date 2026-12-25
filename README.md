@@ -31,7 +31,7 @@
 ## 项目结构
 
 ```text
-AutoSignBJMF/
+auto-sign-bjmf/
 ├── run.py                    # 启动入口（初始化日志、创建应用、启动服务）
 ├── app/
 │   ├── __init__.py           # Flask 应用、路由与全部 API

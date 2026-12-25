@@ -7,7 +7,14 @@ authors = [
     { name = "jim", email = "1832810335@qq.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "apscheduler==3.10.4",
+    "beautifulsoup4==4.12.3",
+    "flask==3.0.3",
+    "requests==2.32.3",
+    "sqlalchemy>=2.0.36,<2.1",
+    "werkzeug>=3.1.9",
+]
 
 [project.scripts]
 autosignbjmf = "autosignbjmf:main"

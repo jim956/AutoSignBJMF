@@ -14,6 +14,14 @@ from .user_info import get_user_and_class_info
 
 logger = logging.getLogger(__name__)
 
+
+def _response_preview(response, limit=500):
+    """返回可放入错误日志的响应摘要，避免把整页 HTML 写入日志。"""
+    if response is None:
+        return "<无响应>"
+    text = re.sub(r"\s+", " ", response.text or "").strip()
+    return text[:limit] + ("..." if len(text) > limit else "")
+
 # 排查站点改版时，设置环境变量 BJMF_DEBUG_HTML=1 才会把未签到的页面落盘，
 # 避免正常运行时在进程工作目录里不断产生 debug_html.txt 垃圾文件。
 DEBUG_HTML = os.getenv("BJMF_DEBUG_HTML", "").strip().lower() in ("1", "true", "yes")
@@ -86,7 +94,7 @@ def Task(student):
             session.get(warmup_url, timeout=10)
             logger.debug("会话预热 %s 成功", warmup_url)
         except Exception as e:
-            logger.warning("会话预热失败（%s）: %s", warmup_url, e)
+            logger.warning("会话预热失败 url=%s error=%s", warmup_url, e, exc_info=True)
 
         # 2. 探测所有签到/打卡模块的列表页，合并所有签到项
         module_list = ['punchs', 'daka']
@@ -102,7 +110,7 @@ def Task(student):
                 response = session.get(list_url, timeout=10)
                 logger.debug("获取 %s 列表页: HTTP %s url=%s", module, response.status_code, response.url)
             except Exception as e:
-                logger.warning("获取 %s 列表页失败（%s）: %s", module, list_url, e)
+                logger.error("获取签到列表失败 module=%s url=%s error=%s", module, list_url, e, exc_info=True)
                 continue
 
             # 策略1: 查找 punchcard_ID 格式（DOM属性，模块无关）
@@ -124,7 +132,7 @@ def Task(student):
             url_match = re.search(r'/student/(punch\w+|daka)/course/\d+/(\d+)', current_url)
             if url_match:
                 ptype, mid = url_match.group(1), url_match.group(2)
-                logger.info("检测到直接跳转至 %s 页面，ID: %s", ptype, mid)
+                logger.debug("检测到直接跳转至 %s 页面，ID: %s", ptype, mid)
                 if mid not in all_punch_types:
                     all_matches.append(mid)
                     all_punch_types[mid] = ptype
@@ -135,7 +143,7 @@ def Task(student):
         if not all_matches:
             if response is None:
                 # 两个列表页都没请求成功，没有任何页面可用于判断状态
-                logger.error("获取签到列表页失败，无法判断签到状态（用户=%s 班级=%s）", name, ClassID)
+                logger.error("获取签到列表失败，无法判断状态 user=%s class=%s", name, ClassID)
                 return name, 'error'
 
             # 尝试检测是否已经签到
@@ -144,16 +152,16 @@ def Task(student):
             # 检查方式1: punch-success-info
             success_info = soup_check.find(class_='punch-success-info')
             if success_info and "已签到" in success_info.get_text():
-                logger.info("检测到已完成签到: %s", success_info.get_text(strip=True))
+                logger.debug("检测到已完成签到: %s", success_info.get_text(strip=True))
                 return name, 'already_signed'
 
             # 检查方式2: punch-status
             status_div = soup_check.find(class_='punch-status')
             if status_div and "已签到" in status_div.get_text():
-                logger.info("检测到已完成签到: %s", status_div.get_text(strip=True))
+                logger.debug("检测到已完成签到: %s", status_div.get_text(strip=True))
                 return name, 'already_signed'
 
-            logger.info("未找到在进行的签到/不在签到时间内（用户=%s 班级=%s）", name, ClassID)
+            logger.debug("未找到在进行的签到/不在签到时间内 user=%s class=%s", name, ClassID)
             logger.debug("列表页状态码: %s URL: %s", response.status_code, response.url)
             
             # Save HTML for debugging（仅 BJMF_DEBUG_HTML=1 时）
@@ -161,7 +169,7 @@ def Task(student):
                 try:
                     with open(DEBUG_HTML_PATH, "w", encoding="utf-8") as f:
                         f.write(response.text)
-                    logger.info("Debug: HTML saved to %s", DEBUG_HTML_PATH)
+                    logger.debug("调试 HTML 已保存至 %s", DEBUG_HTML_PATH)
                 except Exception as e:
                     logger.warning("Debug: 保存 HTML 失败: %s", e)
             
@@ -172,7 +180,7 @@ def Task(student):
         # 全部尝试一遍，避免只签第一个就返回
         results = []
         for match in all_matches:
-            logger.info("签到项: %s (模块: %s)", match, all_punch_types.get(match, 'punchs'))
+            logger.debug("处理签到项 id=%s module=%s", match, all_punch_types.get(match, 'punchs'))
 
             punch_type = all_punch_types.get(match, 'punchs')
 
@@ -190,12 +198,12 @@ def Task(student):
                 response = session.post(url1, data=payload, timeout=10)
                 logger.debug("签到请求完成: 签到项=%s HTTP=%s", match, response.status_code)
             except Exception as e:
-                logger.warning("签到请求失败（签到项=%s）: %s", match, e)
+                logger.error("签到请求异常 id=%s url=%s error=%s", match, url1, e, exc_info=True)
                 results.append('error')
                 continue
 
             if response.status_code != 200:
-                logger.warning("签到请求失败，签到项=%s 状态码: %s", match, response.status_code)
+                logger.error("签到请求失败 id=%s url=%s http=%s response=%s", match, url1, response.status_code, _response_preview(response))
                 results.append('error')
                 continue
 
@@ -206,17 +214,17 @@ def Task(student):
             if title_div:
                 title_text = title_div.text.strip()
                 if "已签到" in title_text:
-                    logger.info("签到项 %s 已签到！无需再次签到", match)
+                    logger.debug("签到项 %s 已签到，无需再次签到", match)
                     results.append('already_signed')
                 elif "未开始" in title_text:
-                    logger.info("签到项 %s 未开始签到,请稍后", match)
+                    logger.debug("签到项 %s 未开始签到", match)
                     results.append('not_started')
                 else:
-                    logger.info("签到项 %s 本次签到成功", match)
+                    logger.debug("签到项 %s 本次签到成功", match)
                     results.append('success')
             else:
                 # 如果没有找到title_div，可能是签到成功但没有显示
-                logger.warning("签到项 %s 请求成功，但无法确定状态（响应中缺少 #title）", match)
+                logger.error("签到响应无法解析 id=%s url=%s response=%s", match, url1, _response_preview(response))
                 results.append('success')
 
         # 按优先级汇总多个签到项的结果

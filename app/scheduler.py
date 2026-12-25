@@ -308,7 +308,7 @@ def run_task_job(task_id: int):
     补一条 error 记录，保证后台页面也能看到这次失败。
     """
     started = time.perf_counter()
-    logger.info("开始执行签到任务 #%s", task_id)
+    logger.debug("开始执行签到任务 #%s", task_id)
     try:
         _execute_task_job(task_id)
     except Exception:
@@ -367,7 +367,7 @@ def _execute_task_job(task_id: int):
             logger.warning("签到任务 #%s 已不存在（可能刚被删除），跳过本次执行", task_id)
             return
 
-        logger.info(
+        logger.debug(
             "任务 #%s 详情: 用户=%s 班级=%s(%s) 位置=(%s, %s) 通知=%s",
             task.id,
             task.name,
@@ -455,6 +455,7 @@ def _execute_task_job(task_id: int):
             f"班级标识: {task.class_id}" + (f"（{task.class_name}）" if task.class_name else ""),
             "=========== 签到结果 ===============",
             f"原始状态码: {result_status}",
+            f"签到耗时: {sign_elapsed:.2f}s",
             (
                 f"签到结果: 签到成功（{status_desc}）"
                 if is_success
@@ -508,9 +509,10 @@ def _execute_task_job(task_id: int):
             )
         else:
             logger.error(
-                "签到任务 #%s 失败: 结果=%s 用户=%s 班级=%s（详细过程见上面的日志）",
+                "签到任务 #%s 失败: 结果=%s 用户=%s 班级=%s 耗时=%.2fs（详细过程见 error.log）",
                 task.id,
                 result_status,
                 user_name or task.name,
                 task.class_id,
+                sign_elapsed,
             )
